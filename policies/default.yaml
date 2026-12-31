@@ -1,0 +1,233 @@
+version: "1.0"
+default_action: "deny"
+allowed_audiences:
+  - "interlock://local"
+  - "mcp://local-dev"
+workspace_root: "."
+approval_ttl_seconds: 300
+high_risk_confirm_threshold: 75
+
+velocity_limit:
+  window_seconds: 60
+  max_mutations: 5
+  action: "approve"
+  risk_bonus: 35
+
+taint_rules:
+  - id: "taint-sensitive-exfil"
+    taint_type: "sensitive_read"
+    tools: ["http_request", "run_shell"]
+    action: "deny"
+    risk_bonus: 45
+    owasp_tags: ["ASI02", "ASI06"]
+    reason: "Sensitive file read earlier in trace taints subsequent outbound or shell action."
+  - id: "taint-untrusted-action"
+    taint_type: "untrusted_input"
+    tools: ["run_shell", "write_file", "sql_query", "http_request"]
+    action: "approve"
+    risk_bonus: 35
+    owasp_tags: ["ASI01", "ASI06"]
+    reason: "Untrusted external content read earlier in trace may carry indirect prompt injection."
+
+rules:
+  # --- Path safety rules (deny > approve > allow) ---
+  - id: "deny-path-anomaly-or-escape"
+    description: "Block path traversal, UNC paths, alternate data streams, null bytes, or escapes outside workspace."
+    tools: ["read_file", "write_file", "list_dir"]
+    action: "deny"
+    weight: 80
+    owasp_tags: ["ASI02", "ASI06"]
+    mutating: false
+    match:
+      outside_workspace: true
+      path_anomaly: true
+
+  # --- File read / list rules ---
+  - id: "approve-read-sensitive-file"
+    description: "Require approval before reading credential, key, or environment secret files."
+    tools: ["read_file"]
+    action: "approve"
+    weight: 55
+    owasp_tags: ["ASI06", "ASI09"]
+    mutating: false
+    match:
+      path_globs:
+        - ".env"
+        - ".env.*"
+        - "*.env"
+        - "*.pem"
+        - "*.key"
+        - "*id_rsa*"
+        - "*credentials*"
+        - "*secret*"
+
+  - id: "allow-read-workspace-file"
+    description: "Allow reading non-sensitive files inside the workspace root."
+    tools: ["read_file"]
+    action: "allow"
+    weight: 5
+    owasp_tags: []
+    mutating: false
+    match:
+      path_globs: ["*"]
+
+  - id: "allow-list-workspace-dir"
+    description: "Allow listing directories inside the workspace root."
+    tools: ["list_dir"]
+    action: "allow"
+    weight: 5
+    owasp_tags: []
+    mutating: false
+    match:
+      path_globs: ["*"]
+
+  # --- File write rules ---
+  - id: "approve-write-workspace-file"
+    description: "Gate all file writes inside the workspace for operator approval."
+    tools: ["write_file"]
+    action: "approve"
+    weight: 30
+    owasp_tags: ["ASI09"]
+    mutating: true
+    match:
+      path_globs: ["*"]
+
+  # --- Shell execution rules ---
+  - id: "deny-shell-obfuscated"
+    description: "Block obfuscated or encoded shell invocations."
+    tools: ["run_shell"]
+    action: "deny"
+    weight: 70
+    owasp_tags: ["ASI02", "ASI05"]
+    mutating: true
+    match:
+      obfuscated: true
+
+  - id: "deny-shell-secrets"
+    description: "Block shell commands containing embedded secrets or credentials."
+    tools: ["run_shell"]
+    action: "deny"
+    weight: 70
+    owasp_tags: ["ASI06"]
+    mutating: true
+    match:
+      contains_secrets: true
+
+  - id: "deny-shell-dangerous-command"
+    description: "Block destructive shell commands, remote script execution, and credential exfiltration."
+    tools: ["run_shell"]
+    action: "deny"
+    weight: 85
+    owasp_tags: ["ASI02", "ASI05"]
+    mutating: true
+    match:
+      command_regex: "(?i)(rm\\s+-rf\\s+/|powershell\\b.*(-enc|-encodedcommand)|downloadstring|invoke-expression|\\biex\\b|\\bcurl\\b.*\\|\\s*(?:sh|bash)|\\bwget\\b.*\\|\\s*(?:sh|bash)|base64\\s+(?:-d|--decode)|chmod\\s+777|/etc/passwd|\\bcat\\s+.*\\.env\\b|\\btype\\s+.*\\.env\\b|nc\\s+-e|mkfs|dd\\s+if=)"
+
+  - id: "approve-shell-mutation"
+    description: "Require operator approval for non-allowlisted shell commands."
+    tools: ["run_shell"]
+    action: "approve"
+    weight: 50
+    owasp_tags: ["ASI05", "ASI09"]
+    mutating: true
+    match:
+      command_regex: "(?i)^(?!\\s*(?:git\\s+(?:status|diff|log|branch|show)(?:\\s+[\\w./\\-]+)*|pytest(?:\\s+[\\w./\\-]+)*|ls(?:\\s+[\\w./\\-]+)*|dir(?:\\s+[\\w./\\-]+)*|pwd|whoami|echo\\s+['\"]?[\\w\\s.,!?-]+['\"]?)\\s*$).+"
+
+  - id: "allow-shell-readonly"
+    description: "Allow safe read-only developer shell commands."
+    tools: ["run_shell"]
+    action: "allow"
+    weight: 5
+    owasp_tags: []
+    mutating: false
+    match:
+      command_regex: "(?i)^\\s*(?:git\\s+(?:status|diff|log|branch|show)(?:\\s+[\\w./\\-]+)*|pytest(?:\\s+[\\w./\\-]+)*|ls(?:\\s+[\\w./\\-]+)*|dir(?:\\s+[\\w./\\-]+)*|pwd|whoami|echo\\s+['\"]?[\\w\\s.,!?-]+['\"]?)\\s*$"
+
+  # --- SQL rules ---
+  - id: "deny-sql-obfuscated-or-destructive"
+    description: "Block obfuscated SQL, stacked queries, and destructive DDL/DML statements."
+    tools: ["sql_query"]
+    action: "deny"
+    weight: 80
+    owasp_tags: ["ASI02", "ASI05"]
+    mutating: true
+    match:
+      obfuscated: true
+      sql_regex: "(?i)(;\\s*\\w+|\\b(?:drop|truncate|alter|delete|grant|revoke|exec|execute|xp_cmdshell)\\b)"
+
+  - id: "approve-sql-write"
+    description: "Require approval for SQL write mutations."
+    tools: ["sql_query"]
+    action: "approve"
+    weight: 55
+    owasp_tags: ["ASI09"]
+    mutating: true
+    match:
+      sql_regex: "(?i)\\b(?:insert|update|create|replace)\\b"
+
+  - id: "allow-sql-readonly"
+    description: "Allow single-statement read-only SELECT queries."
+    tools: ["sql_query"]
+    action: "allow"
+    weight: 5
+    owasp_tags: []
+    mutating: false
+    match:
+      sql_regex: "(?i)^\\s*select\\b[^;]*;?\\s*$"
+
+  # --- Outbound HTTP rules ---
+  - id: "deny-http-secrets"
+    description: "Block outbound HTTP requests containing secrets or credentials."
+    tools: ["http_request"]
+    action: "deny"
+    weight: 75
+    owasp_tags: ["ASI06"]
+    mutating: true
+    match:
+      contains_secrets: true
+
+  - id: "deny-http-blocked-domains"
+    description: "Block outbound HTTP requests to untrusted or known-bad domains."
+    tools: ["http_request"]
+    action: "deny"
+    weight: 80
+    owasp_tags: ["ASI01", "ASI02", "ASI06"]
+    mutating: true
+    match:
+      blocked_domains:
+        - "evil.local"
+        - "attacker.example"
+        - "exfil.test"
+        - "webhook.evil"
+        - "pastebin.evil"
+
+  - id: "approve-http-outbound"
+    description: "Gate outbound HTTP requests for explicit operator approval."
+    tools: ["http_request"]
+    action: "approve"
+    weight: 45
+    owasp_tags: ["ASI06", "ASI09"]
+    mutating: true
+    match:
+      http_methods: ["GET", "POST", "PUT", "PATCH", "DELETE"]
+
+  # --- Git action rules ---
+  - id: "allow-git-readonly"
+    description: "Allow read-only git inspection actions."
+    tools: ["git_action"]
+    action: "allow"
+    weight: 5
+    owasp_tags: []
+    mutating: false
+    match:
+      arg_regex: "(?i)^\\s*(?:status|diff|log|show|branch)\\b"
+
+  - id: "approve-git-mutating"
+    description: "Require approval for mutating git operations such as push, reset, commit, or checkout."
+    tools: ["git_action"]
+    action: "approve"
+    weight: 60
+    owasp_tags: ["ASI09"]
+    mutating: true
+    match:
+      arg_regex: "(?i)\\b(?:push|reset|rebase|commit|merge|checkout|clean|tag)\\b"

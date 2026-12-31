@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+data/
+*.db
+*.db-wal
+*.db-shm
+.interlock_hmac_key
+.venv/
+venv/

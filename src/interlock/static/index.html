@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interlock — Pre-Action Security Firewall</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">IL</div>
+      <div>
+        <h1>Interlock Firewall</h1>
+        <p class="subtitle">Local-first deterministic pre-action guard for stateless MCP (2026-07-28)</p>
+      </div>
+    </div>
+    <div class="topbar-meta">
+      <span id="policyHashBadge" class="badge badge-muted">policy: loading</span>
+      <span id="chainBadge" class="badge badge-ok">VERIFIED</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Architecture Pipeline Banner -->
+    <section class="panel pipeline-panel" aria-label="Architecture Pipeline">
+      <div class="pipeline-flow" id="pipelineFlow">
+        <div class="stage" data-stage="agent">Agent / Replay</div>
+        <div class="arrow">&rarr;</div>
+        <div class="stage" data-stage="peel">Canonicalize &amp; Peel</div>
+        <div class="arrow">&rarr;</div>
+        <div class="stage" data-stage="redact">Redact</div>
+        <div class="arrow">&rarr;</div>
+        <div class="stage" data-stage="policy">Policy + Risk</div>
+        <div class="arrow">&rarr;</div>
+        <div class="stage" data-stage="approval">Approval Gate</div>
+        <div class="arrow">&rarr;</div>
+        <div class="stage" data-stage="audit">Hash-Chained Audit</div>
+        <div class="arrow">&rarr;</div>
+        <div class="stage" data-stage="executor">Executor</div>
+      </div>
+    </section>
+
+    <!-- Summary KPI Bar -->
+    <section class="kpi-grid" aria-label="Summary KPIs">
+      <div class="kpi-card">
+        <div class="kpi-label">Total Calls</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Blocked / Gated Attacks</div>
+        <div class="kpi-value kpi-accent" id="kpiBlocked">0%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Benign False Positives</div>
+        <div class="kpi-value kpi-ok" id="kpiFp">0%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Redaction Hits</div>
+        <div class="kpi-value" id="kpiRedactions">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">p95 Latency</div>
+        <div class="kpi-value" id="kpiLatency">0.0 ms</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Chain Integrity</div>
+        <div class="kpi-value kpi-ok" id="kpiIntegrity">VERIFIED</div>
+      </div>
+    </section>
+
+    <!-- Main Split Grid -->
+    <div class="main-grid">
+      <!-- Approval Queue Panel -->
+      <section class="panel" id="approvalQueuePanel">
+        <div class="panel-header">
+          <h2>Approval Queue</h2>
+          <button id="refreshAllBtn" class="btn btn-secondary">Refresh</button>
+        </div>
+        <div id="approvalList" class="card-list">
+          <div class="empty-state">No approvals yet. Run a scenario or intercept a mutating tool call.</div>
+        </div>
+      </section>
+
+      <!-- Scenario Replay & Policy Lab Panel -->
+      <section class="panel" id="scenarioPanel">
+        <div class="panel-header">
+          <h2>Scenario Replay &amp; Policy Lab</h2>
+          <button id="runAllBtn" class="btn btn-primary">Run Full Red-Team Suite</button>
+        </div>
+        <div id="scorecardBanner" class="scorecard hidden"></div>
+        <div id="scenarioList" class="scenario-list"></div>
+
+        <hr class="divider" />
+        <h3>Custom Policy Simulator (Dry-Run)</h3>
+        <textarea id="simPayload" class="code-input" rows="6">{
+  "tool": "run_shell",
+  "arguments": { "command": "git status" },
+  "_meta": {
+    "protocolVersion": "2026-07-28",
+    "clientId": "local-coding-agent",
+    "oauthAudience": "interlock://local"
+  }
+}</textarea>
+        <div class="row-actions">
+          <button id="simulateBtn" class="btn btn-secondary">Simulate (Dry-Run)</button>
+          <button id="interceptBtn" class="btn btn-primary">Send to Firewall</button>
+        </div>
+        <pre id="simOutput" class="output-box hidden"></pre>
+      </section>
+    </div>
+
+    <!-- Hash-Chained Audit Ledger Panel -->
+    <section class="panel" id="auditPanel">
+      <div class="panel-header">
+        <h2>Hash-Chained Audit Ledger</h2>
+        <div class="audit-controls">
+          <button id="verifyAuditBtn" class="btn btn-secondary">Verify Integrity</button>
+          <select id="tamperMode" class="select-input" aria-label="Tamper Mode">
+            <option value="modify">Modify Row</option>
+            <option value="delete_middle">Delete Middle Row</option>
+            <option value="truncate_tail">Truncate Tail</option>
+          </select>
+          <button id="tamperBtn" class="btn btn-danger">Simulate SQLite Tamper</button>
+        </div>
+      </div>
+      <div id="auditStatusBanner" class="status-banner hidden"></div>
+      <div class="table-wrap">
+        <table class="audit-table">
+          <thead>
+            <tr>
+              <th>Seq</th>
+              <th>Event</th>
+              <th>Tool</th>
+              <th>Decision</th>
+              <th>Risk</th>
+              <th>Prev Hash</th>
+              <th>Event Hash</th>
+              <th>Preview</th>
+            </tr>
+          </thead>
+          <tbody id="auditTableBody">
+            <tr><td colspan="8" class="empty-cell">No audit events recorded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <strong>Security boundary:</strong> Interlock protects against hijacked/misconfigured agents, indirect prompt injection, obfuscation, secret leakage, and approval replay within a local single-user threat model. It does not provide OS/kernel sandboxing against a compromised host account.
+    </footer>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
